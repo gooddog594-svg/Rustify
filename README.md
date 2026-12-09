@@ -24,3 +24,6 @@ Connect again to grant streaming scopes, then open Music Services and select Ena
 
 ## v0.6 global brackets
 On desktop, [ and ] are registered globally by default, including when minimized. Disable in Music Services to restore normal typing. OS registration may fail or be unsupported (especially Wayland); Ctrl+Shift shortcuts remain. Android global shortcuts are not supported. Native build and playback have not been verified.
+
+## Android builds
+The current Android workflow builds from `rustify-v0.6.zip`; changes to standalone source files do not automatically enter the APK.
