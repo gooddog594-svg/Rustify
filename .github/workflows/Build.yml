@@ -36,6 +36,7 @@ jobs:
       - name: Build APK
         working-directory: rustify
         run: |
+          npm pkg set scripts.tauri="tauri"
           npm install
           npx tauri android init
           npx tauri android build --debug --apk --target aarch64
