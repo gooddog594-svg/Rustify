@@ -11,6 +11,15 @@ jobs:
       - name: Extract Rustify
         run: unzip -o rustify-v0.6.zip
 
+      - name: Apply tracked source updates
+        run: |
+          cp lib.rs rustify/src-tauri/src/lib.rs
+          for file in index.html style.css; do
+            target=$(find rustify -name "$file" -type f -print -quit)
+            test -n "$target"
+            cp "$file" "$target"
+          done
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
