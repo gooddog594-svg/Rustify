@@ -1,6 +1,9 @@
 name: Build Rustify
 
-on: [workflow_dispatch, push]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
 
 concurrency:
   group: rustify-android-${{ github.ref }}
