@@ -1,10 +1,13 @@
 [package]
-name = "rustify-lite"
+name = "rustify"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
 librespot = { version = "0.8", default-features = false, features = ["rodio-backend", "with-libmdns"] }
+
+[build-dependencies]
+vergen = "=9.0.6"
 
 [profile.release]
 opt-level = "z"
