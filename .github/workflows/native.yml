@@ -35,3 +35,23 @@ jobs:
           name: Rustify-engine-${{ runner.os }}
           path: engine/bin/
           if-no-files-found: error
+
+      - name: Package Linux AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp engine/bin/Rustify engine/bin/librespot AppDir/usr/bin/
+          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/Rustify" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          printf '[Desktop Entry]\nName=Rustify\nExec=Rustify\nIcon=rustify\nType=Application\nCategories=Audio;Music;\nTerminal=true\n' > AppDir/rustify.desktop
+          printf '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#202020"/><text x="64" y="88" text-anchor="middle" font-size="72" fill="#ffffff">R</text></svg>' > AppDir/rustify.svg
+          curl -fL --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir Rustify.AppImage
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Rustify-AppImage
+          path: Rustify.AppImage
+          if-no-files-found: error
