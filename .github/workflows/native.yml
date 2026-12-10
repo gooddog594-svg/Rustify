@@ -23,8 +23,15 @@ jobs:
         run: engine/bin/librespot.exe --help
       - if: runner.os == 'Linux'
         run: engine/bin/librespot --help
+      - run: cargo build --release --manifest-path native/Cargo.toml
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: cp native/target/release/rustify.exe engine/bin/Rustify.exe
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: cp native/target/release/rustify engine/bin/Rustify
       - uses: actions/upload-artifact@v4
         with:
           name: Rustify-engine-${{ runner.os }}
-          path: engine/bin/librespot*
+          path: engine/bin/
           if-no-files-found: error
