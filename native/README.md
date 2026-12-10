@@ -30,4 +30,4 @@ Supported actions are `search` with a `query`, `open_playlist` with a Spotify pl
 
 Run `cargo test --manifest-path native/client/Cargo.toml` for unit tests and `cargo run --manifest-path native/client/Cargo.toml` for the desktop GUI. The **Rustify native client** workflow builds the Windows EXE, Linux AppImage and ARM64 Android debug APK from this source. The desktop jobs test GUI startup and Android verifies the APK signature. Live sign-in and playback require a configured app and Spotify account.
 
-The existing `native/Cargo.toml` launcher and the **Native foundation** workflow package the separate command-line Connect receiver.
+The existing `native/Cargo.toml` launcher and the **Native foundation** workflow package the separate [Spotify Connect receiver](receiver/README.md).

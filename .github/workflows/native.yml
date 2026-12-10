@@ -3,10 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [lite-native]
-    paths: ['native/**', '.github/workflows/native.yml']
+    paths: ['native/Cargo.toml', 'native/src/**', 'native/receiver/**', '.github/workflows/native.yml']
 concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   check:
     strategy:
@@ -49,6 +51,28 @@ jobs:
           if "$launcher" --bitrate 128; then echo "Expected invalid bitrate to fail"; exit 1; fi
           if "$launcher" --unknown; then echo "Expected unknown option to fail"; exit 1; fi
           if "$launcher" --name; then echo "Expected missing device name to fail"; exit 1; fi
+      - name: Verify discovery and measure idle resources
+        shell: bash
+        run: |
+          python -m pip install psutil==7.0.0
+          if [ "$RUNNER_OS" = Windows ]; then launcher=engine/bin/Rustify.exe; else launcher=engine/bin/Rustify; fi
+          python native/receiver/measure.py "$launcher" "receiver-$RUNNER_OS.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-receiver-metrics-${{ runner.os }}
+          path: receiver-${{ runner.os }}.json
+          if-no-files-found: error
+      - name: Package Windows receiver
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -LiteralPath @('engine/bin/Rustify.exe','engine/bin/librespot.exe','native/receiver/LICENSE-librespot.txt') -DestinationPath Rustify-Connect-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Rustify-Connect-Windows
+          path: Rustify-Connect-Windows-x64.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Rustify-engine-${{ runner.os }}
@@ -61,6 +85,7 @@ jobs:
         run: |
           mkdir -p AppDir/usr/bin
           cp engine/bin/Rustify engine/bin/librespot AppDir/usr/bin/
+          cp native/receiver/LICENSE-librespot.txt AppDir/
           printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/Rustify" "$@"\n' > AppDir/AppRun
           chmod +x AppDir/AppRun
           printf '[Desktop Entry]\nName=Rustify\nExec=Rustify\nIcon=rustify\nType=Application\nCategories=Audio;Music;\nTerminal=true\n' > AppDir/rustify.desktop
@@ -80,3 +105,34 @@ jobs:
           name: Rustify-AppImage
           path: Rustify.AppImage
           if-no-files-found: error
+
+  publish-preview:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: v0.1.0-connect.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Rustify-*
+          path: packages
+      - name: Publish tested receiver packages
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 0; fi
+          mkdir release
+          cp packages/Rustify-Connect-Windows/Rustify-Connect-Windows-x64.zip release/
+          cp packages/Rustify-AppImage/Rustify.AppImage release/Rustify-Connect-Linux-x86_64.AppImage
+          cp packages/Rustify-receiver-metrics-Windows/receiver-Windows.json release/
+          cp packages/Rustify-receiver-metrics-Linux/receiver-Linux.json release/
+          (cd release && sha256sum Rustify-* receiver-*.json > SHA256SUMS.txt)
+          gh release create "$RELEASE_TAG" release/* --target "$GITHUB_SHA" \
+            --title "Rustify Connect Receiver 0.1.0 Preview" --prerelease \
+            --notes-file native/receiver/release.md
