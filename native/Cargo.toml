@@ -1,0 +1,12 @@
+[package]
+name = "rustify-lite"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+librespot = { version = "0.8", default-features = false, features = ["rodio-backend", "with-libmdns"] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+strip = true
