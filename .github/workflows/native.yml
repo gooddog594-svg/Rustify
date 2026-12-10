@@ -25,8 +25,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine
-          key: librespot-0.8.0-${{ runner.os }}-${{ runner.arch }}-rodio-mdns-rustls-v1
+          key: librespot-0.8.0-${{ runner.os }}-${{ runner.arch }}-rodio-mdns-rustls-stripped-thin-v2
       - name: Build upstream Spotify Connect engine
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_LTO: thin
         shell: bash
         run: |
           if [ -f engine/bin/librespot ] || [ -f engine/bin/librespot.exe ]; then exit 0; fi
@@ -57,6 +60,7 @@ jobs:
           python -m pip install psutil==7.0.0
           if [ "$RUNNER_OS" = Windows ]; then launcher=engine/bin/Rustify.exe; else launcher=engine/bin/Rustify; fi
           python native/receiver/measure.py "$launcher" "receiver-$RUNNER_OS.json"
+          ls -lh engine/bin
       - uses: actions/upload-artifact@v4
         with:
           name: Rustify-receiver-metrics-${{ runner.os }}
@@ -99,11 +103,14 @@ jobs:
         run: |
           ./Rustify.AppImage --appimage-extract-and-run --help
           ./Rustify.AppImage --appimage-extract-and-run --version
+          python native/receiver/measure.py Rustify.AppImage receiver-Linux-AppImage.json
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: Rustify-AppImage
-          path: Rustify.AppImage
+          path: |
+            Rustify.AppImage
+            receiver-Linux-AppImage.json
           if-no-files-found: error
 
   publish-preview:
@@ -115,7 +122,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: v0.1.0-connect.1
+      RELEASE_TAG: v0.1.0-connect.2
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,9 +137,10 @@ jobs:
           mkdir release
           cp packages/Rustify-Connect-Windows/Rustify-Connect-Windows-x64.zip release/
           cp packages/Rustify-AppImage/Rustify.AppImage release/Rustify-Connect-Linux-x86_64.AppImage
+          cp packages/Rustify-AppImage/receiver-Linux-AppImage.json release/
           cp packages/Rustify-receiver-metrics-Windows/receiver-Windows.json release/
           cp packages/Rustify-receiver-metrics-Linux/receiver-Linux.json release/
           (cd release && sha256sum Rustify-* receiver-*.json > SHA256SUMS.txt)
           gh release create "$RELEASE_TAG" release/* --target "$GITHUB_SHA" \
-            --title "Rustify Connect Receiver 0.1.0 Preview" --prerelease \
+            --title "Rustify Connect Receiver 0.1.0 Preview 2" --prerelease \
             --notes-file native/receiver/release.md

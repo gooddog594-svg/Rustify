@@ -2,6 +2,8 @@
 
 The Windows and Linux receiver launches upstream librespot 0.8.0 in local discovery mode. Select **Rustify** from Spotify's device picker on another device on the same network. The receiver uses that Spotify Connect session for playback and requires a compatible Premium account. Rustify does not require a developer account, a client ID entry, or a Spotify desktop installation on the receiver computer. Existing `LIBRESPOT_*` environment overrides are ignored, and audio and credential caching are disabled.
 
+The compact packages omit the GUI and build the pinned engine with symbol stripping and thin link-time optimization. The receiver asks for no user-supplied developer credentials. Librespot still uses Spotify client identifiers internally.
+
 This is a separate receiver preview. In this mode, browse and control playback from the Spotify device used to connect. The existing graphical Rustify app, including on Android, still requires a registered Spotify app for its supported Web API login, search, playlists and controls. Android receiver audio, background service and discovery have yet to be implemented and tested. Librespot is an unofficial implementation and currently reports a Spotify-side audio key compatibility limit affecting some accounts.
 
 ## Archive inspection
