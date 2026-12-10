@@ -1,4 +1,6 @@
 mod plugins;
+#[cfg(not(target_os = "android"))]
+mod receiver;
 mod spotify;
 
 use std::{
@@ -12,6 +14,19 @@ use eframe::egui;
 use spotify::{Action, Device, Login, Playback, Playlist, Session, Track, Update};
 
 pub fn run(options: eframe::NativeOptions) -> eframe::Result {
+    run_inner(options, false, None)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_with_receiver(options: eframe::NativeOptions, port: Option<u16>) -> eframe::Result {
+    run_inner(options, true, port)
+}
+
+fn run_inner(
+    options: eframe::NativeOptions,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] start_receiver: bool,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] receiver_port: Option<u16>,
+) -> eframe::Result {
     let plugins_path = plugins_path(&options);
     eframe::run_native(
         "Rustify",
@@ -21,6 +36,11 @@ pub fn run(options: eframe::NativeOptions) -> eframe::Result {
             match plugins::Store::open(plugins_path) {
                 Ok(store) => client.plugins = store,
                 Err(error) => client.plugin_notice = error,
+            }
+            #[cfg(not(target_os = "android"))]
+            if start_receiver {
+                client.receiver = Some(receiver::Receiver::start(receiver_port).map_err(std::io::Error::other)?);
+                client.show_receiver = true;
             }
             Ok(Box::new(client))
         }),
@@ -79,6 +99,12 @@ struct Rustify {
     plugins: plugins::Store,
     plugin_source: String,
     plugin_notice: String,
+    #[cfg(not(target_os = "android"))]
+    show_receiver: bool,
+    #[cfg(not(target_os = "android"))]
+    receiver: Option<receiver::Receiver>,
+    #[cfg(not(target_os = "android"))]
+    receiver_notice: String,
 }
 
 #[derive(Default, PartialEq)]
@@ -95,6 +121,37 @@ enum PluginChange {
 }
 
 impl Rustify {
+    #[cfg(not(target_os = "android"))]
+    fn receiver_panel(&mut self, ui: &mut egui::Ui) {
+        ui.label("Play audio here by selecting Rustify in Spotify on another device on the same network.");
+        ui.label("A compatible Spotify Premium account is required.");
+
+        if self.receiver.is_some() {
+            ui.label("Receiver running. Use the other Spotify device to select and control playback.");
+            if self.receiver.as_ref().is_some_and(receiver::Receiver::audio_key_error) {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "Spotify did not supply an audio key. Playback may be unavailable for this account.",
+                );
+            }
+            if ui.button("Stop receiver").clicked() {
+                self.receiver = None;
+                self.receiver_notice.clear();
+            }
+        } else if ui.button("Start receiver").clicked() {
+            match receiver::Receiver::start(None) {
+                Ok(receiver) => {
+                    self.receiver = Some(receiver);
+                    self.receiver_notice.clear();
+                }
+                Err(error) => self.receiver_notice = error,
+            }
+        }
+        if !self.receiver_notice.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.receiver_notice);
+        }
+    }
+
     fn plugin_panel(&mut self, ui: &mut egui::Ui) {
         let mut change = None;
         ui.horizontal_wrapped(|ui| {
@@ -350,6 +407,15 @@ fn playback_time(ms: u64) -> String {
 impl eframe::App for Rustify {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
+        #[cfg(not(target_os = "android"))]
+        if let Some(receiver) = &mut self.receiver {
+            if let Some(message) = receiver.exited() {
+                self.receiver = None;
+                self.receiver_notice = message;
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+        }
         let mut action = None;
         let mut sign_out = false;
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -357,8 +423,20 @@ impl eframe::App for Rustify {
                 ui.heading("Rustify");
                 if ui.button(if self.show_plugins { "Back to Rustify" } else { "Plugins" }).clicked() {
                     self.show_plugins = !self.show_plugins;
+                    #[cfg(not(target_os = "android"))]
+                    { self.show_receiver = false; }
+                }
+                #[cfg(not(target_os = "android"))]
+                if ui.button(if self.show_receiver { "Back to Rustify" } else { "Connect receiver" }).clicked() {
+                    self.show_receiver = !self.show_receiver;
+                    self.show_plugins = false;
                 }
             });
+            #[cfg(not(target_os = "android"))]
+            if self.show_receiver {
+                self.receiver_panel(ui);
+                return;
+            }
             if self.show_plugins {
                 self.plugin_panel(ui);
                 return;
@@ -486,6 +564,10 @@ impl eframe::App for Rustify {
                 plugins: std::mem::take(&mut self.plugins),
                 plugin_source: std::mem::take(&mut self.plugin_source),
                 plugin_notice: std::mem::take(&mut self.plugin_notice),
+                #[cfg(not(target_os = "android"))]
+                receiver: self.receiver.take(),
+                #[cfg(not(target_os = "android"))]
+                receiver_notice: std::mem::take(&mut self.receiver_notice),
                 ..Self::default()
             };
         } else if let Some(action) = action {

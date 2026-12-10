@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [lite-native]
-    paths: ['native/client/**', '.github/workflows/native-client.yml']
+    paths: ['native/client/**', 'native/src/lib.rs', 'native/Cargo.toml', '.github/workflows/native-client.yml']
 
 permissions:
   contents: read
@@ -26,6 +26,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dri libegl1 libxkbcommon-x11-0 xvfb
+      - uses: actions/cache@v4
+        with:
+          path: native/client/receiver-engine
+          key: rustify-gui-librespot-0.8.0-${{ matrix.os }}-${{ runner.arch }}-rodio-mdns
+      - name: Build discovery receiver
+        shell: bash
+        run: |
+          if [ ! -f receiver-engine/bin/librespot ] && [ ! -f receiver-engine/bin/librespot.exe ]; then
+            cargo install librespot --version 0.8.0 --locked --no-default-features --features rodio-backend,with-libmdns,rustls-tls-webpki-roots --root receiver-engine
+          fi
+      - run: python -m pip install psutil==7.0.0
       - run: cargo test
       - run: cargo build --release --bin rustify-client
       - if: runner.os == 'Windows'
@@ -38,11 +49,22 @@ jobs:
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
           }
+      - name: Test Windows GUI with receiver and package it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item receiver-engine/bin/librespot.exe .
+          python ../receiver/measure.py Rustify.exe gui-receiver-Windows.json --gui
+          if ($LASTEXITCODE) { throw "Receiver discovery test failed" }
+          Compress-Archive -LiteralPath @('Rustify.exe','librespot.exe','../receiver/LICENSE-librespot.txt') -DestinationPath Rustify-Windows-x64.zip
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: Rustify-Windows
-          path: native/client/Rustify.exe
+          path: |
+            native/client/Rustify.exe
+            native/client/Rustify-Windows-x64.zip
+            native/client/gui-receiver-Windows.json
           if-no-files-found: error
       - name: Package Linux AppImage
         if: runner.os == 'Linux'
@@ -50,6 +72,8 @@ jobs:
           mkdir -p AppDir/usr/bin AppDir/usr/lib
           cp -L /usr/lib/x86_64-linux-gnu/{libxkbcommon.so.0,libxkbcommon-x11.so.0,libxcb-xkb.so.1} AppDir/usr/lib/
           cp target/release/rustify-client AppDir/usr/bin/Rustify
+          cp receiver-engine/bin/librespot AppDir/usr/bin/librespot
+          cp ../receiver/LICENSE-librespot.txt AppDir/
           printf '#!/bin/sh\nroot="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$root/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$root/usr/bin/Rustify" "$@"\n' > AppDir/AppRun
           chmod +x AppDir/AppRun
           printf '[Desktop Entry]\nName=Rustify\nExec=Rustify\nIcon=rustify\nType=Application\nCategories=Audio;Music;\nTerminal=false\n' > AppDir/rustify.desktop
@@ -63,11 +87,14 @@ jobs:
           status=0
           xvfb-run -a timeout 10s ./Rustify.AppImage --appimage-extract-and-run || status=$?
           test "$status" -eq 124
+          xvfb-run -a python ../receiver/measure.py Rustify.AppImage gui-receiver-Linux.json --gui
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: Rustify-Linux
-          path: native/client/Rustify.AppImage
+          path: |
+            native/client/Rustify.AppImage
+            native/client/gui-receiver-Linux.json
           if-no-files-found: error
 
   android:
@@ -96,3 +123,32 @@ jobs:
           name: Rustify-Android
           path: native/client/Rustify.apk
           if-no-files-found: error
+
+  publish-receiver-preview:
+    if: github.event_name == 'push'
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: v0.1.0-native.2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish packages and measurements
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 0; fi
+          mkdir release
+          cp packages/Rustify-Windows/{Rustify.exe,Rustify-Windows-x64.zip,gui-receiver-Windows.json} release/
+          cp packages/Rustify-Linux/{Rustify.AppImage,gui-receiver-Linux.json} release/
+          cp packages/Rustify-Android/Rustify.apk release/
+          (cd release && sha256sum Rustify* gui-receiver-*.json > SHA256SUMS.txt)
+          gh release create "$RELEASE_TAG" release/* --target "$GITHUB_SHA" \
+            --title "Rustify Native Preview 2" --prerelease \
+            --notes-file native/releases/v0.1.0-native.2.md

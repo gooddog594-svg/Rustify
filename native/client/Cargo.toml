@@ -21,6 +21,9 @@ tempfile = "3"
 url = "2"
 webbrowser = "1"
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rustify = { path = ".." }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "wgpu"] }
 wgpu = { version = "24", default-features = false, features = ["dx12"] }

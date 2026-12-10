@@ -27,18 +27,26 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("launcher", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--gui", action="store_true")
     args = parser.parse_args()
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
 
-    name = "Rustify CI Receiver"
+    name = "Rustify" if args.gui else "Rustify CI Receiver"
+    command = [str(args.launcher.resolve())]
+    if args.launcher.suffix == ".AppImage":
+        command.append("--appimage-extract-and-run")
+    if args.gui:
+        command.extend(["--start-receiver", "--receiver-port", str(port)])
+    else:
+        command.extend(["--name", name, "--port", str(port)])
     opener = build_opener(ProxyHandler({}))
     url = f"http://127.0.0.1:{port}/?action=getInfo"
     env = {**os.environ, "LIBRESPOT_DISABLE_DISCOVERY": "1"}
     start = time.monotonic()
     launcher = subprocess.Popen(
-        [str(args.launcher.resolve()), "--name", name, "--port", str(port)],
+        command,
         env=env,
     )
     root = psutil.Process(launcher.pid)

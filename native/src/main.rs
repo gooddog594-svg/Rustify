@@ -1,7 +1,4 @@
-use std::{
-    env,
-    process::{Command, ExitCode},
-};
+use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
     match run() {
@@ -51,32 +48,8 @@ fn run() -> Result<(), String> {
             _ => return Err(format!("Unknown option: {arg}. Try --help.")),
         }
     }
-    let exe = env::current_exe().map_err(|err| format!("Cannot locate Rustify: {err}"))?;
-    let engine = exe.with_file_name(if cfg!(windows) { "librespot.exe" } else { "librespot" });
-    if !engine.is_file() {
-        return Err(format!(
-            "Playback engine missing: {}. Extract the entire Rustify package together.",
-            engine.display()
-        ));
-    }
+    let mut command = rustify::receiver_command(&name, &bitrate, port)?;
     println!("Select {name} in Spotify on another device on the same network.");
-    let mut command = Command::new(engine);
-    // Keep the receiver in discovery mode even if another librespot installation
-    // set environment options for browser login, an access token, or caching.
-    for (key, _) in env::vars_os() {
-        if key.to_string_lossy().to_ascii_uppercase().starts_with("LIBRESPOT_") {
-            command.env_remove(key);
-        }
-    }
-    command
-        .arg("--name")
-        .arg(name)
-        .arg("--bitrate")
-        .arg(bitrate)
-        .args(["--disable-audio-cache", "--disable-credential-cache"]);
-    if let Some(port) = port {
-        command.arg("--zeroconf-port").arg(port.to_string());
-    }
     let status = command.status().map_err(|err| format!("Cannot start playback engine: {err}"))?;
     if status.success() {
         Ok(())

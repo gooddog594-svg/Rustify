@@ -2,6 +2,14 @@
 
 Rustify has a standalone Rust graphical client in `native/client`. It uses egui for the interface and Spotify's Web API for track search, playlists and playback controls. Open Spotify on an eligible Premium account on the device you want to control. In Rustify, use **Load devices** to list available Spotify Connect devices and **Playback devices** to transfer playback. Search supports loading additional results. The playback panel shows the current track and position, and offers seeking and volume on supported devices. Use **Refresh playback** to pick up changes made in another Spotify app.
 
+## Desktop Connect receiver
+
+Open **Connect receiver → Start receiver** and select **Rustify** in Spotify on another device on the same network. Use the Windows ZIP or Linux AppImage, which bundles Librespot next to the graphical app. The receiver runs only after you start it and stops when you close Rustify normally or choose **Stop receiver**. A compatible Premium account is required. Only an explicit error from the upstream audio-key request is reported as an audio-key error.
+
+Receiver playback currently uses controls and browsing on the paired device. The existing Web API controls, metadata, independent search and playlists require Rustify's registered Spotify app. ncspot also uses OAuth application identifiers, so its authentication is not a zero-registration solution. Receiver credentials stay in memory. Librespot can save a reusable session in a JSON cache, but Rustify keeps that option off pending secure storage and real-account reconnect testing.
+
+Android keeps its existing native controller and plugin interface. An Android receiver needs an in-process Librespot integration, Android audio focus, multicast handling and device testing. The desktop helper is not shipped inside the APK.
+
 ## Spotify sign-in
 
 The build maintainer registers a Spotify app and adds `http://127.0.0.1:43821/callback` as a redirect URI. Set the repository Actions variable `RUSTIFY_SPOTIFY_CLIENT_ID` to the application's public client ID. For local builds, set the environment variable of the same name before compiling. People using a configured build sign in through their browser. Development Mode accounts must be permitted in the Spotify app dashboard. Spotify can restrict playlist contents to playlists users own or collaborate on.
