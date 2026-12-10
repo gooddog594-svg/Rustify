@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dri libegl1 libxkbcommon-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dri libegl1 libxkbcommon-x11-0 xvfb
       - run: cargo test
       - run: cargo build --release --bin rustify-client
       - if: runner.os == 'Windows'
@@ -47,9 +47,10 @@ jobs:
       - name: Package Linux AppImage
         if: runner.os == 'Linux'
         run: |
-          mkdir -p AppDir/usr/bin
+          mkdir -p AppDir/usr/bin AppDir/usr/lib
+          cp -L /usr/lib/x86_64-linux-gnu/{libxkbcommon.so.0,libxkbcommon-x11.so.0,libxcb-xkb.so.1} AppDir/usr/lib/
           cp target/release/rustify-client AppDir/usr/bin/Rustify
-          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/Rustify" "$@"\n' > AppDir/AppRun
+          printf '#!/bin/sh\nroot="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$root/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$root/usr/bin/Rustify" "$@"\n' > AppDir/AppRun
           chmod +x AppDir/AppRun
           printf '[Desktop Entry]\nName=Rustify\nExec=Rustify\nIcon=rustify\nType=Application\nCategories=Audio;Music;\nTerminal=false\n' > AppDir/rustify.desktop
           cp ../../128x128.png AppDir/rustify.png
