@@ -1,4 +1,4 @@
-# Rustify Lite native rebuild
+# Rustify native rebuild
 
 This branch replaces the developer-ID-based architecture incrementally, without modifying Spotify proprietary binaries.
 
