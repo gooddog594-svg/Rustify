@@ -3,7 +3,7 @@ mod spotify;
 use std::{sync::mpsc::{self, Receiver, TryRecvError}, thread};
 
 use eframe::egui;
-use spotify::{Action, Login, Playlist, Session, Track, Update};
+use spotify::{Action, Device, Login, Playlist, Session, Track, Update};
 
 pub fn run(options: eframe::NativeOptions) -> eframe::Result {
     eframe::run_native(
@@ -31,10 +31,13 @@ struct Rustify {
     sign_in_url: Option<String>,
     query: String,
     results: Vec<Track>,
+    displayed_query: String,
+    next_search_offset: Option<u32>,
     playlists: Vec<Playlist>,
     tracks: Vec<Track>,
     view: View,
     playback: String,
+    devices: Vec<Device>,
     notice: String,
     error: bool,
 }
@@ -101,8 +104,13 @@ impl Rustify {
         self.session = session;
         self.error = false;
         self.notice = match result {
-            Ok(Update::Search(results)) => {
-                self.results = results;
+            Ok(Update::Search(page)) => {
+                if page.offset == 0 {
+                    self.results.clear();
+                    self.displayed_query = page.query;
+                }
+                self.next_search_offset = page.next_offset;
+                self.results.extend(page.tracks);
                 if self.results.is_empty() { "No tracks found.".into() } else { String::new() }
             }
             Ok(Update::Playlists(playlists)) => {
@@ -117,6 +125,19 @@ impl Rustify {
             Ok(Update::Playback(playback)) => {
                 self.playback = playback;
                 String::new()
+            }
+            Ok(Update::Devices(devices)) => {
+                self.devices = devices;
+                if self.devices.is_empty() {
+                    "No devices found. Open Spotify on the device you want to use.".into()
+                } else {
+                    String::new()
+                }
+            }
+            Ok(Update::Transferred) => {
+                self.playback.clear();
+                self.devices.clear();
+                "Playback transfer accepted. Reload devices to see the active device.".into()
             }
             Ok(Update::Accepted) if signed_in => "Signed in to Spotify.".into(),
             Ok(Update::Accepted) => {
@@ -188,6 +209,31 @@ impl eframe::App for Rustify {
                         }
                     }
                 });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Load devices").clicked() {
+                        action = Some(Action::Devices);
+                    }
+                    if !self.devices.is_empty() {
+                        ui.menu_button("Playback devices", |ui| {
+                            for device in &self.devices {
+                                let label = if device.active {
+                                    format!("{} (active)", device.name)
+                                } else if device.id.is_none() {
+                                    format!("{} (unavailable)", device.name)
+                                } else {
+                                    device.name.clone()
+                                };
+                                let transferable = device.id.as_ref().filter(|_| !device.active);
+                                if ui.add_enabled(transferable.is_some(), egui::Button::new(label)).clicked() {
+                                    if let Some(id) = transferable {
+                                        action = Some(Action::Transfer(id.clone()));
+                                        ui.close_menu();
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
                 ui.label(if self.playback.is_empty() {
                     "Playback uses your active Spotify device."
                 } else {
@@ -207,7 +253,7 @@ impl eframe::App for Rustify {
                             || field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
                             && !self.query.trim().is_empty()
                         {
-                            action = Some(Action::Search(self.query.trim().to_owned()));
+                            action = Some(Action::Search { query: self.query.trim().to_owned(), offset: 0 });
                         }
                     });
                 } else if ui.button("Load playlists").clicked() {
@@ -215,7 +261,15 @@ impl eframe::App for Rustify {
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.view == View::Search {
+                        if !self.displayed_query.is_empty() {
+                            ui.weak(format!("Results for {}", self.displayed_query));
+                        }
                         Self::track_rows(ui, &self.results, &mut action);
+                        if let Some(offset) = self.next_search_offset {
+                            if ui.button("Load more results").clicked() {
+                                action = Some(Action::Search { query: self.displayed_query.clone(), offset });
+                            }
+                        }
                     } else {
                         for playlist in &self.playlists {
                             ui.horizontal_wrapped(|ui| {

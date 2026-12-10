@@ -1,4 +1,7 @@
 # Rustify
+
+The standalone native Rust client for Windows, Linux and Android lives in [`native/client`](native/client). See the [native build and sign-in instructions](native/README.md). The notes below describe the earlier Tauri prototype.
+
 A Tauri 2 desktop Spotify Connect controller with a Rust backend and vanilla JavaScript frontend.
 
 ## Run

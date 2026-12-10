@@ -159,10 +159,12 @@ fn token_request(http: &Client, fields: &[(&str, &str)]) -> Result<Token> {
 }
 
 pub enum Action {
-    Search(String),
+    Search { query: String, offset: u32 },
     Playlists,
     Inspect(String),
     Status,
+    Devices,
+    Transfer(String),
     Previous,
     Next,
     Pause,
@@ -184,11 +186,26 @@ pub struct Playlist {
     pub id: String,
 }
 
+pub struct Device {
+    pub id: Option<String>,
+    pub name: String,
+    pub active: bool,
+}
+
+pub struct SearchPage {
+    pub query: String,
+    pub offset: u32,
+    pub next_offset: Option<u32>,
+    pub tracks: Vec<Track>,
+}
+
 pub enum Update {
-    Search(Vec<Track>),
+    Search(SearchPage),
     Playlists(Vec<Playlist>),
     Tracks(Vec<Track>),
     Playback(String),
+    Devices(Vec<Device>),
+    Transferred,
     Accepted,
 }
 
@@ -200,6 +217,31 @@ fn track(value: &Value) -> Option<Track> {
         .collect::<Vec<_>>()
         .join(", ");
     Some(Track { name, artists, uri: format!("spotify:track:{uri}") })
+}
+
+fn device(value: &Value) -> Option<Device> {
+    let id = value["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && value["is_restricted"].as_bool() == Some(false))
+        .map(str::to_owned);
+    Some(Device {
+        id,
+        name: value["name"].as_str()?.to_owned(),
+        active: value["is_active"].as_bool().unwrap_or(false),
+    })
+}
+
+fn search_page(response: &Value, query: String, offset: u32) -> Result<SearchPage> {
+    let page = &response["tracks"];
+    let items = page["items"].as_array().ok_or("Spotify returned no search results page.")?;
+    let next_offset = offset.saturating_add(items.len() as u32);
+    Ok(SearchPage {
+        query,
+        offset,
+        next_offset: (page["next"].is_string() && !items.is_empty() && next_offset <= 1000)
+            .then_some(next_offset),
+        tracks: items.iter().filter_map(track).collect(),
+    })
 }
 
 impl Session {
@@ -251,10 +293,14 @@ impl Session {
 
     pub fn run(&mut self, action: Action) -> Result<Update> {
         match action {
-            Action::Search(query) => {
-                let response = self.request(Method::GET, "search", &[("q", &query), ("type", "track"), ("limit", "10")], None)?;
-                let tracks = response["tracks"]["items"].as_array().into_iter().flatten().filter_map(track).collect();
-                Ok(Update::Search(tracks))
+            Action::Search { query, offset } => {
+                let response = self.request(
+                    Method::GET,
+                    "search",
+                    &[("q", &query), ("type", "track"), ("limit", "10"), ("offset", &offset.to_string())],
+                    None,
+                )?;
+                Ok(Update::Search(search_page(&response, query, offset)?))
             }
             Action::Playlists => {
                 let items = self.collection("me/playlists")?;
@@ -275,7 +321,20 @@ impl Session {
                     Some(name) => format!("Paused · {name}"),
                     None => "No track playing".into(),
                 };
+                let status = match response["device"]["name"].as_str() {
+                    Some(name) => format!("{status} · {name}"),
+                    None => status,
+                };
                 Ok(Update::Playback(status))
+            }
+            Action::Devices => {
+                let response = self.request(Method::GET, "me/player/devices", &[], None)?;
+                let devices = response["devices"].as_array().ok_or("Spotify returned no device list.")?;
+                Ok(Update::Devices(devices.iter().filter_map(device).collect()))
+            }
+            Action::Transfer(id) => {
+                self.request(Method::PUT, "me/player", &[], Some(json!({"device_ids": [id], "play": false})))?;
+                Ok(Update::Transferred)
             }
             Action::Previous => self.command(Method::POST, "previous", None),
             Action::Next => self.command(Method::POST, "next", None),
@@ -319,6 +378,28 @@ mod tests {
             Some(Ok("abc+def".into()))
         );
         assert!(matches!(callback_code("/callback?error=access_denied&state=expected", "expected"), Some(Err(_))));
+    }
+
+    #[test]
+    fn only_addressable_unrestricted_devices_can_receive_playback() {
+        let available = json!({"id": "speaker", "name": "Speaker", "is_active": true, "is_restricted": false});
+        let restricted = json!({"id": "phone", "name": "Phone", "is_restricted": true});
+        let anonymous = json!({"id": null, "name": "Laptop", "is_restricted": false});
+        let speaker = device(&available).unwrap();
+        assert_eq!(speaker.id.as_deref(), Some("speaker"));
+        assert!(speaker.active);
+        assert!(device(&restricted).unwrap().id.is_none());
+        assert!(device(&anonymous).unwrap().id.is_none());
+    }
+
+    #[test]
+    fn search_continuation_counts_entries_that_cannot_be_played() {
+        let response = json!({"tracks": {"items": [null, {"uri": "spotify:track:123", "name": "Song"}], "next": "next"}});
+        let page = search_page(&response, "test".into(), 10).unwrap();
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.next_offset, Some(12));
+        assert_eq!(search_page(&response, "test".into(), 1000).unwrap().next_offset, None);
+        assert!(search_page(&Value::Null, "test".into(), 0).is_err());
     }
 
     #[test]
