@@ -168,6 +168,8 @@ pub enum Action {
     Status,
     Devices,
     Transfer(String),
+    Seek { device_id: String, position_ms: u64 },
+    Volume { device_id: String, percent: u8 },
     Previous,
     Next,
     Pause,
@@ -202,11 +204,22 @@ pub struct SearchPage {
     pub tracks: Vec<Track>,
 }
 
+pub struct Playback {
+    pub device: Option<String>,
+    pub device_id: Option<String>,
+    pub item: Option<String>,
+    pub playing: bool,
+    pub progress_ms: Option<u64>,
+    pub duration_ms: Option<u64>,
+    pub can_seek: bool,
+    pub volume_percent: Option<u8>,
+}
+
 pub enum Update {
     Search(SearchPage),
     Playlists(Vec<Playlist>),
     Tracks(Vec<Track>),
-    Playback(String),
+    Playback(Playback),
     Devices(Vec<Device>),
     Transferred,
     Accepted,
@@ -232,6 +245,32 @@ fn device(value: &Value) -> Option<Device> {
         name: value["name"].as_str()?.to_owned(),
         active: value["is_active"].as_bool().unwrap_or(false),
     })
+}
+
+fn playback(value: &Value) -> Playback {
+    let device = &value["device"];
+    let item = &value["item"];
+    let controls_available = device["is_restricted"].as_bool() != Some(true);
+    let duration_ms = item["duration_ms"].as_u64().filter(|&ms| ms > 1);
+    let progress_ms = duration_ms.zip(value["progress_ms"].as_u64())
+        .map(|(duration, progress)| progress.min(duration));
+    let can_seek = controls_available
+        && value["actions"]["seeking"].as_bool() != Some(true)
+        && value["actions"]["disallows"]["seeking"].as_bool() != Some(true);
+    let volume_percent = device["volume_percent"].as_u64()
+        .filter(|&value| value <= 100 && controls_available && device["supports_volume"].as_bool() == Some(true))
+        .map(|value| value as u8);
+
+    Playback {
+        device: device["name"].as_str().map(str::to_owned),
+        device_id: device["id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned),
+        item: item["name"].as_str().map(str::to_owned),
+        playing: value["is_playing"].as_bool().unwrap_or(false),
+        progress_ms,
+        duration_ms,
+        can_seek,
+        volume_percent,
+    }
 }
 
 fn search_page(response: &Value, query: String, offset: u32) -> Result<SearchPage> {
@@ -323,16 +362,25 @@ impl Session {
             }
             Action::Status => {
                 let response = self.request(Method::GET, "me/player", &[], None)?;
-                let status = match response["item"]["name"].as_str() {
-                    Some(name) if response["is_playing"].as_bool() == Some(true) => format!("Playing {name}"),
-                    Some(name) => format!("Paused · {name}"),
-                    None => "No track playing".into(),
-                };
-                let status = match response["device"]["name"].as_str() {
-                    Some(name) => format!("{status} · {name}"),
-                    None => status,
-                };
-                Ok(Update::Playback(status))
+                Ok(Update::Playback(playback(&response)))
+            }
+            Action::Seek { device_id, position_ms } => {
+                self.request(
+                    Method::PUT,
+                    "me/player/seek",
+                    &[("device_id", &device_id), ("position_ms", &position_ms.to_string())],
+                    None,
+                )?;
+                Ok(Update::Accepted)
+            }
+            Action::Volume { device_id, percent } => {
+                self.request(
+                    Method::PUT,
+                    "me/player/volume",
+                    &[("device_id", &device_id), ("volume_percent", &percent.to_string())],
+                    None,
+                )?;
+                Ok(Update::Accepted)
             }
             Action::Devices => {
                 let response = self.request(Method::GET, "me/player/devices", &[], None)?;
@@ -385,6 +433,31 @@ mod tests {
             Some(Ok("abc+def".into()))
         );
         assert!(matches!(callback_code("/callback?error=access_denied&state=expected", "expected"), Some(Err(_))));
+    }
+
+    #[test]
+    fn playback_respects_device_capabilities_and_seek_restrictions() {
+        let mut response = json!({
+            "device": {"id": "speaker", "supports_volume": true, "volume_percent": 0},
+            "item": {"name": "Song", "duration_ms": 1000},
+            "progress_ms": 1100,
+            "actions": {"disallows": {"seeking": true}}
+        });
+        let status = playback(&response);
+        assert_eq!(status.progress_ms, Some(1000));
+        assert_eq!(status.volume_percent, Some(0));
+        assert!(!status.can_seek);
+
+        response["actions"] = json!({});
+        assert!(playback(&response).can_seek);
+        response["device"]["is_restricted"] = json!(true);
+        let status = playback(&response);
+        assert!(status.volume_percent.is_none());
+        assert!(!status.can_seek);
+
+        let status = playback(&Value::Null);
+        assert!(status.device_id.is_none());
+        assert!(status.progress_ms.is_none());
     }
 
     #[test]

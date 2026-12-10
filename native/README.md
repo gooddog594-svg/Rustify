@@ -1,6 +1,6 @@
 # Rustify native
 
-Rustify has a standalone Rust graphical client in `native/client`. It uses egui for the interface and Spotify's Web API for track search, playlists and playback controls. Open Spotify on an eligible Premium account on the device you want to control. In Rustify, use **Load devices** to list available Spotify Connect devices and **Playback devices** to transfer playback. Search supports loading additional results.
+Rustify has a standalone Rust graphical client in `native/client`. It uses egui for the interface and Spotify's Web API for track search, playlists and playback controls. Open Spotify on an eligible Premium account on the device you want to control. In Rustify, use **Load devices** to list available Spotify Connect devices and **Playback devices** to transfer playback. Search supports loading additional results. The playback panel shows the current track and position, and offers seeking and volume on supported devices. Use **Refresh playback** to pick up changes made in another Spotify app.
 
 ## Spotify sign-in
 

@@ -1,9 +1,13 @@
 mod spotify;
 
-use std::{sync::mpsc::{self, Receiver, TryRecvError}, thread};
+use std::{
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::{Duration, Instant},
+};
 
 use eframe::egui;
-use spotify::{Action, Device, Login, Playlist, Session, Track, Update};
+use spotify::{Action, Device, Login, Playback, Playlist, Session, Track, Update};
 
 pub fn run(options: eframe::NativeOptions) -> eframe::Result {
     eframe::run_native(
@@ -36,7 +40,10 @@ struct Rustify {
     playlists: Vec<Playlist>,
     tracks: Vec<Track>,
     view: View,
-    playback: String,
+    playback: Option<Playback>,
+    seek_ms: u64,
+    volume_percent: u8,
+    refresh_at: Option<Instant>,
     devices: Vec<Device>,
     notice: String,
     error: bool,
@@ -85,6 +92,9 @@ impl Rustify {
 
     fn action(&mut self, ctx: &egui::Context, action: Action) {
         if let Some(mut session) = self.session.take() {
+            if matches!(&action, Action::Status) {
+                self.refresh_at = None;
+            }
             self.start(ctx, move || {
                 let result = session.run(action);
                 (Some(session), result)
@@ -123,7 +133,9 @@ impl Rustify {
                 if self.tracks.is_empty() { "No playable tracks found in this playlist.".into() } else { String::new() }
             }
             Ok(Update::Playback(playback)) => {
-                self.playback = playback;
+                self.seek_ms = playback.progress_ms.unwrap_or_default();
+                self.volume_percent = playback.volume_percent.unwrap_or_default();
+                self.playback = Some(playback);
                 String::new()
             }
             Ok(Update::Devices(devices)) => {
@@ -135,13 +147,18 @@ impl Rustify {
                 }
             }
             Ok(Update::Transferred) => {
-                self.playback.clear();
+                self.playback = None;
+                self.refresh_at = Some(Instant::now() + Duration::from_secs(1));
                 self.devices.clear();
                 "Playback transfer accepted. Reload devices to see the active device.".into()
             }
-            Ok(Update::Accepted) if signed_in => "Signed in to Spotify.".into(),
+            Ok(Update::Accepted) if signed_in => {
+                self.refresh_at = Some(Instant::now());
+                "Signed in to Spotify.".into()
+            }
             Ok(Update::Accepted) => {
-                self.playback.clear();
+                self.playback = None;
+                self.refresh_at = Some(Instant::now() + Duration::from_secs(1));
                 "Playback command accepted.".into()
             }
             Err(error) => {
@@ -149,6 +166,44 @@ impl Rustify {
                 error
             }
         };
+    }
+
+    fn playback_controls(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        let Some(playback) = &self.playback else { return };
+        if let Some(item) = &playback.item {
+            let state = if playback.playing { "Playing" } else { "Paused" };
+            ui.label(format!("{state} · {item}"));
+        } else {
+            ui.label("No track playing");
+        }
+        if let Some(device) = &playback.device {
+            ui.label(device);
+        }
+        if let Some((progress, duration)) = playback.progress_ms.zip(playback.duration_ms) {
+            ui.label(format!("{} / {}", playback_time(progress), playback_time(duration)));
+            if let Some(device_id) = playback.device_id.as_ref().filter(|_| playback.can_seek) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::Slider::new(&mut self.seek_ms, 1..=duration - 1).show_value(false));
+                    if ui.button(format!("Seek to {}", playback_time(self.seek_ms))).clicked() {
+                        *action = Some(Action::Seek {
+                            device_id: device_id.clone(),
+                            position_ms: self.seek_ms.clamp(1, duration - 1),
+                        });
+                    }
+                });
+            }
+        }
+        if let Some(device_id) = playback.device_id.as_ref().filter(|_| playback.volume_percent.is_some()) {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Slider::new(&mut self.volume_percent, 0..=100).suffix("%"));
+                if ui.button("Set volume").clicked() {
+                    *action = Some(Action::Volume {
+                        device_id: device_id.clone(),
+                        percent: self.volume_percent,
+                    });
+                }
+            });
+        }
     }
 
     fn track_rows(ui: &mut egui::Ui, tracks: &[Track], action: &mut Option<Action>) {
@@ -162,6 +217,11 @@ impl Rustify {
             });
         }
     }
+}
+
+fn playback_time(ms: u64) -> String {
+    let seconds = ms / 1_000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 impl eframe::App for Rustify {
@@ -234,11 +294,7 @@ impl eframe::App for Rustify {
                         });
                     }
                 });
-                ui.label(if self.playback.is_empty() {
-                    "Playback uses your active Spotify device."
-                } else {
-                    &self.playback
-                });
+                self.playback_controls(ui, &mut action);
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.view, View::Search, "Search");
@@ -294,6 +350,13 @@ impl eframe::App for Rustify {
             *self = Self::default();
         } else if let Some(action) = action {
             self.action(ctx, action);
+        } else if let Some(refresh_at) = self.refresh_at.filter(|_| self.pending.is_none()) {
+            let remaining = refresh_at.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.action(ctx, Action::Status);
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
         }
     }
 }
