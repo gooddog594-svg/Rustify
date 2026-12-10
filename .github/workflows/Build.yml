@@ -2,6 +2,10 @@ name: Build Rustify
 
 on: [workflow_dispatch, push]
 
+concurrency:
+  group: rustify-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -37,6 +41,10 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rustify/src-tauri
+
       - name: Install Android SDK
         run: |
           sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
@@ -48,10 +56,26 @@ jobs:
           npm pkg set scripts.tauri="tauri"
           npm install
           npx tauri android init
-          npx tauri android build --debug --apk --target aarch64
+          export CARGO_PROFILE_RELEASE_OPT_LEVEL=z
+          export CARGO_PROFILE_RELEASE_LTO=thin
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+          export CARGO_PROFILE_RELEASE_STRIP=symbols
+          npx tauri android build --apk --target aarch64
+          # Sign the optimized APK with the local debug key for testing only.
+          SDK_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p "$HOME/.android" "$GITHUB_WORKSPACE/lite-apk"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -type f -print -quit)
+          test -n "$APK"
+          "$SDK_TOOLS/zipalign" -f -P 16 4 "$APK" "$RUNNER_TEMP/rustify-aligned.apk"
+          "$SDK_TOOLS/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --out "$GITHUB_WORKSPACE/lite-apk/Rustify-Lite.apk" "$RUNNER_TEMP/rustify-aligned.apk"
+          "$SDK_TOOLS/apksigner" verify "$GITHUB_WORKSPACE/lite-apk/Rustify-Lite.apk"
+          ls -lh "$GITHUB_WORKSPACE/lite-apk/Rustify-Lite.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Rustify-Android
-          path: rustify/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          name: Rustify-Lite-Android
+          path: lite-apk/Rustify-Lite.apk
           if-no-files-found: error
