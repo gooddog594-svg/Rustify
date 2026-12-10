@@ -4,6 +4,9 @@ on:
   push:
     branches: [lite-native]
     paths: ['native/**', '.github/workflows/native.yml']
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     strategy:
@@ -17,8 +20,15 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - run: cargo check --manifest-path native/Cargo.toml
+      - uses: actions/cache@v4
+        with:
+          path: engine
+          key: librespot-0.8.0-${{ runner.os }}-${{ runner.arch }}-rodio-mdns-rustls-v1
       - name: Build upstream Spotify Connect engine
-        run: cargo install librespot --version 0.8.0 --locked --no-default-features --features rodio-backend,with-libmdns,rustls-tls-webpki-roots --root engine
+        shell: bash
+        run: |
+          if [ -f engine/bin/librespot ] || [ -f engine/bin/librespot.exe ]; then exit 0; fi
+          cargo install librespot --version 0.8.0 --locked --no-default-features --features rodio-backend,with-libmdns,rustls-tls-webpki-roots --root engine
       - if: runner.os == 'Windows'
         run: engine/bin/librespot.exe --help
       - if: runner.os == 'Linux'
@@ -30,6 +40,13 @@ jobs:
       - if: runner.os == 'Linux'
         shell: bash
         run: cp native/target/release/rustify engine/bin/Rustify
+      - name: Smoke-test packaged launcher
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then launcher=engine/bin/Rustify.exe; else launcher=engine/bin/Rustify; fi
+          "$launcher" --help
+          "$launcher" --version
+          if "$launcher" --name; then echo "Expected missing device name to fail"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: Rustify-engine-${{ runner.os }}
