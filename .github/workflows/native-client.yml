@@ -1,0 +1,97 @@
+name: Rustify native client
+on:
+  workflow_dispatch:
+  push:
+    branches: [lite-native]
+    paths: ['native/client/**', '.github/workflows/native-client.yml']
+
+permissions:
+  contents: read
+
+env:
+  RUSTIFY_SPOTIFY_CLIENT_ID: ${{ vars.RUSTIFY_SPOTIFY_CLIENT_ID }}
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: native/client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dri libegl1 libxkbcommon-dev xvfb
+      - run: cargo test
+      - run: cargo build --release --bin rustify-client
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item target/release/rustify-client.exe Rustify.exe
+          $app = Start-Process -FilePath (Resolve-Path ./Rustify.exe) -PassThru
+          try {
+            if ($app.WaitForExit(5000)) { throw "Rustify exited during startup with code $($app.ExitCode)" }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-Windows
+          path: native/client/Rustify.exe
+          if-no-files-found: error
+      - name: Package Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp target/release/rustify-client AppDir/usr/bin/Rustify
+          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/Rustify" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          printf '[Desktop Entry]\nName=Rustify\nExec=Rustify\nIcon=rustify\nType=Application\nCategories=Audio;Music;\nTerminal=false\n' > AppDir/rustify.desktop
+          cp ../../128x128.png AppDir/rustify.png
+          curl -fL --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir Rustify.AppImage
+      - name: Smoke-test packaged Linux GUI
+        if: runner.os == 'Linux'
+        run: |
+          status=0
+          xvfb-run -a timeout 10s ./Rustify.AppImage --appimage-extract-and-run || status=$?
+          test "$status" -eq 124
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-Linux
+          path: native/client/Rustify.AppImage
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native/client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - run: cargo install cargo-apk --version 0.10.0 --locked
+      - name: Build and verify the signed debug APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          cargo apk build --lib
+          apk=$(find target -name Rustify.apk -print -quit)
+          test -n "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          cp "$apk" Rustify.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-Android
+          path: native/client/Rustify.apk
+          if-no-files-found: error
