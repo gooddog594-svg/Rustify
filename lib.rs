@@ -8,7 +8,11 @@ use rand::RngCore;
 #[derive(Default)] struct Session(Mutex<Credentials>);
 fn http_client() -> &'static reqwest::Client {
  static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
- CLIENT.get_or_init(reqwest::Client::new)
+ CLIENT.get_or_init(|| reqwest::Client::builder()
+  .connect_timeout(std::time::Duration::from_secs(10))
+  .timeout(std::time::Duration::from_secs(25))
+  .pool_idle_timeout(std::time::Duration::from_secs(60))
+  .build().expect("HTTP client initialization failed"))
 }
 #[tauri::command]
 fn providers(session: tauri::State<'_, Session>) -> Value {
@@ -41,7 +45,13 @@ async fn login(app:tauri::AppHandle,client_id:String,session:tauri::State<'_,Ses
 #[tauri::command]
 async fn playback_token(session:tauri::State<'_,Session>)->Result<String,String>{access_token(&session).await}
 #[tauri::command]
-async fn music(provider:String,action:String,query:Option<String>,session:tauri::State<'_,Session>)->Result<Value,String>{if provider!="spotify" {return Err("Provider not implemented".into())} let token=access_token(&session).await?;let c=http_client();let base="https://api.spotify.com/v1";let r=match action.as_str(){"search"=>c.get(format!("{base}/search")).query(&[("q",query.unwrap_or_default()),("type","track".into()),("limit","10".into())]),"library"=>c.get(format!("{base}/me/playlists")),"transfer"=>c.put(format!("{base}/me/player")).json(&json!({"device_ids":[query.unwrap_or_default()],"play":false})),"player"=>c.get(format!("{base}/me/player")),"pause"=>c.put(format!("{base}/me/player/pause")),"resume"=>c.put(format!("{base}/me/player/play")),"next"=>c.post(format!("{base}/me/player/next")),"previous"=>c.post(format!("{base}/me/player/previous")),"play"=>c.put(format!("{base}/me/player/play")).json(&json!({"uris":[query.unwrap_or_default()]})),_=>return Err("Unknown action".into())}.bearer_auth(token).send().await.map_err(|e|e.to_string())?;let status=r.status();let body=r.text().await.map_err(|e|e.to_string())?;if !status.is_success(){
+async fn music(provider:String,action:String,query:Option<String>,session:tauri::State<'_,Session>)->Result<Value,String>{if provider!="spotify" {return Err("Provider not implemented".into())} let token=access_token(&session).await?;let c=http_client();let base="https://api.spotify.com/v1";let r=match action.as_str(){"toggle"=>{
+ let response=c.get(format!("{base}/me/player")).bearer_auth(&token).send().await.map_err(|e|e.to_string())?;
+ if response.status().as_u16()==204{return Err("No active Spotify device. Open Spotify and select a device.".into())}
+ let player:Value=response.error_for_status().map_err(|e|e.to_string())?.json().await.map_err(|e|e.to_string())?;
+ if player["is_playing"].as_bool().unwrap_or(false){c.put(format!("{base}/me/player/pause"))}else{c.put(format!("{base}/me/player/play"))}
+ },
+ "search"=>c.get(format!("{base}/search")).query(&[("q",query.unwrap_or_default()),("type","track".into()),("limit","10".into())]),"library"=>c.get(format!("{base}/me/playlists")),"transfer"=>c.put(format!("{base}/me/player")).json(&json!({"device_ids":[query.unwrap_or_default()],"play":false})),"player"=>c.get(format!("{base}/me/player")),"pause"=>c.put(format!("{base}/me/player/pause")),"resume"=>c.put(format!("{base}/me/player/play")),"next"=>c.post(format!("{base}/me/player/next")),"previous"=>c.post(format!("{base}/me/player/previous")),"play"=>c.put(format!("{base}/me/player/play")).json(&json!({"uris":[query.unwrap_or_default()]})),_=>return Err("Unknown action".into())}.bearer_auth(token).send().await.map_err(|e|e.to_string())?;let status=r.status();let body=r.text().await.map_err(|e|e.to_string())?;if !status.is_success(){
  if status.as_u16()==403 && body.to_lowercase().contains("premium"){return Err("Spotify requires Premium for this developer app or account.".into())}
  if status.as_u16()==429{return Err("Spotify rate limit reached. Please wait before retrying.".into())}
  if status.as_u16()==401{return Err("Spotify session expired. Please reconnect.".into())}
