@@ -1,0 +1,19 @@
+name: Native foundation
+on:
+  workflow_dispatch:
+  push:
+    branches: [lite-native]
+    paths: ['native/**', '.github/workflows/native.yml']
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: cargo check --manifest-path native/Cargo.toml
