@@ -8,6 +8,24 @@ The build maintainer registers a Spotify app and adds `http://127.0.0.1:43821/ca
 
 OAuth tokens are kept in memory. Sign in again after closing Rustify.
 
+## Plugins
+
+Open **Plugins** to load the example or paste a version 1 JSON manifest, then choose **Install plugin**. Use the checkbox to enable or disable an installed plugin, or use **Remove** to uninstall it. After signing in, use **Plugin shortcuts** to run actions from enabled plugins. Rustify saves installed plugins and their enabled state on the device.
+
+```json
+{
+  "version": 1,
+  "id": "example.music",
+  "name": "Music shortcuts",
+  "shortcuts": [
+    {"label": "Find The Prodigy", "action": {"type": "search", "query": "artist:The Prodigy"}},
+    {"label": "Refresh player", "action": {"type": "playback_status"}}
+  ]
+}
+```
+
+Supported actions are `search` with a `query`, `open_playlist` with a Spotify playlist `id`, `load_playlists`, `playback_status`, `next`, `previous`, `pause` and `resume`. Each plugin can define up to eight shortcuts. The manifest describes buttons and their actions. Rustify runs those actions through its existing Spotify session when you click a shortcut.
+
 ## Build and test
 
 Run `cargo test --manifest-path native/client/Cargo.toml` for unit tests and `cargo run --manifest-path native/client/Cargo.toml` for the desktop GUI. The **Rustify native client** workflow builds the Windows EXE, Linux AppImage and ARM64 Android debug APK from this source. The desktop jobs test GUI startup and Android verifies the APK signature. Live sign-in and playback require a configured app and Spotify account.

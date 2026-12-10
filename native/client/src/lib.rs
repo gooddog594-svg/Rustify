@@ -1,6 +1,8 @@
+mod plugins;
 mod spotify;
 
 use std::{
+    path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
     time::{Duration, Instant},
@@ -10,11 +12,37 @@ use eframe::egui;
 use spotify::{Action, Device, Login, Playback, Playlist, Session, Track, Update};
 
 pub fn run(options: eframe::NativeOptions) -> eframe::Result {
+    let plugins_path = plugins_path(&options);
     eframe::run_native(
         "Rustify",
         options,
-        Box::new(|_| Ok(Box::new(Rustify::default()))),
+        Box::new(move |_| {
+            let mut client = Rustify::default();
+            match plugins::Store::open(plugins_path) {
+                Ok(store) => client.plugins = store,
+                Err(error) => client.plugin_notice = error,
+            }
+            Ok(Box::new(client))
+        }),
     )
+}
+
+#[cfg(target_os = "android")]
+fn plugins_path(options: &eframe::NativeOptions) -> Option<PathBuf> {
+    options.android_app.as_ref()?.internal_data_path()
+        .map(|dir| dir.join("plugins.json"))
+}
+
+#[cfg(not(target_os = "android"))]
+fn plugins_path(_: &eframe::NativeOptions) -> Option<PathBuf> {
+    let dir = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+    };
+    dir.map(|dir| dir.join("Rustify").join("plugins.json"))
 }
 
 #[cfg(target_os = "android")]
@@ -47,6 +75,10 @@ struct Rustify {
     devices: Vec<Device>,
     notice: String,
     error: bool,
+    show_plugins: bool,
+    plugins: plugins::Store,
+    plugin_source: String,
+    plugin_notice: String,
 }
 
 #[derive(Default, PartialEq)]
@@ -56,7 +88,98 @@ enum View {
     Playlists,
 }
 
+enum PluginChange {
+    Install,
+    Enable(usize, bool),
+    Remove(usize),
+}
+
 impl Rustify {
+    fn plugin_panel(&mut self, ui: &mut egui::Ui) {
+        let mut change = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Load example").clicked() {
+                self.plugin_source = plugins::SAMPLE.into();
+            }
+            if ui.add_enabled(!self.plugin_source.trim().is_empty(), egui::Button::new("Install plugin")).clicked() {
+                change = Some(PluginChange::Install);
+            }
+        });
+        if !self.plugin_notice.is_empty() {
+            ui.label(&self.plugin_notice);
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut self.plugin_source)
+                    .hint_text("Paste a plugin JSON manifest")
+                    .desired_rows(6)
+                    .char_limit(8 * 1024)
+                    .code_editor(),
+            );
+            ui.separator();
+            for (index, item) in self.plugins.items.iter().enumerate() {
+                ui.push_id(index, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let mut enabled = item.enabled;
+                        if ui.checkbox(&mut enabled, &item.manifest.name).changed() {
+                            change = Some(PluginChange::Enable(index, enabled));
+                        }
+                        if ui.button("Remove").clicked() {
+                            change = Some(PluginChange::Remove(index));
+                        }
+                    });
+                    ui.weak(&item.manifest.id);
+                });
+            }
+        });
+        let Some(change) = change else { return };
+        let result = match change {
+            PluginChange::Install => self.plugins.install(self.plugin_source.trim()).map(|()| {
+                self.plugin_source.clear();
+                "Plugin installed."
+            }),
+            PluginChange::Enable(index, enabled) => self.plugins.set_enabled(index, enabled)
+                .map(|()| if enabled { "Plugin enabled." } else { "Plugin disabled." }),
+            PluginChange::Remove(index) => self.plugins.remove(index).map(|()| "Plugin removed."),
+        };
+        self.plugin_notice = match result {
+            Ok(message) => message.into(),
+            Err(error) => error,
+        };
+    }
+
+    fn plugin_shortcuts(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        if !self.plugins.items.iter().any(|item| item.enabled) {
+            return None;
+        }
+        let mut selected = None;
+        ui.menu_button("Plugin shortcuts", |ui| {
+            for item in self.plugins.items.iter().filter(|item| item.enabled) {
+                ui.push_id(&item.manifest.id, |ui| {
+                    ui.menu_button(&item.manifest.name, |ui| {
+                        for (index, shortcut) in item.manifest.shortcuts.iter().enumerate() {
+                            ui.push_id(index, |ui| {
+                                if ui.button(&shortcut.label).clicked() {
+                                    selected = Some(shortcut.action.to_action());
+                                    ui.close_menu();
+                                }
+                            });
+                        }
+                    });
+                });
+            }
+        });
+        match &selected {
+            Some(Action::Search { query, .. }) => {
+                self.query = query.clone();
+                self.view = View::Search;
+            }
+            Some(Action::Inspect(_) | Action::Playlists) => self.view = View::Playlists,
+            _ => {}
+        }
+        selected
+    }
+
     fn start(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Work + Send + 'static) {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
@@ -230,7 +353,16 @@ impl eframe::App for Rustify {
         let mut action = None;
         let mut sign_out = false;
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Rustify");
+            ui.horizontal_wrapped(|ui| {
+                ui.heading("Rustify");
+                if ui.button(if self.show_plugins { "Back to Rustify" } else { "Plugins" }).clicked() {
+                    self.show_plugins = !self.show_plugins;
+                }
+            });
+            if self.show_plugins {
+                self.plugin_panel(ui);
+                return;
+            }
             if self.pending.is_some() {
                 ui.spinner();
             }
@@ -300,6 +432,9 @@ impl eframe::App for Rustify {
                     ui.selectable_value(&mut self.view, View::Search, "Search");
                     ui.selectable_value(&mut self.view, View::Playlists, "Playlists");
                     sign_out = ui.button("Sign out").clicked();
+                    if let Some(shortcut) = self.plugin_shortcuts(ui) {
+                        action = Some(shortcut);
+                    }
                 });
                 if self.view == View::Search {
                     ui.horizontal(|ui| {
@@ -347,7 +482,12 @@ impl eframe::App for Rustify {
             });
         });
         if sign_out {
-            *self = Self::default();
+            *self = Self {
+                plugins: std::mem::take(&mut self.plugins),
+                plugin_source: std::mem::take(&mut self.plugin_source),
+                plugin_notice: std::mem::take(&mut self.plugin_notice),
+                ..Self::default()
+            };
         } else if let Some(action) = action {
             self.action(ctx, action);
         } else if let Some(refresh_at) = self.refresh_at.filter(|_| self.pending.is_none()) {
