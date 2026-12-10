@@ -17,3 +17,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - run: cargo check --manifest-path native/Cargo.toml
+      - name: Build upstream Spotify Connect engine
+        run: cargo install librespot --version 0.8.0 --locked --no-default-features --features rodio-backend,with-libmdns,rustls-tls-webpki-roots --root engine
+      - if: runner.os == 'Windows'
+        run: engine/bin/librespot.exe --help
+      - if: runner.os == 'Linux'
+        run: engine/bin/librespot --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-engine-${{ runner.os }}
+          path: engine/bin/librespot*
+          if-no-files-found: error
