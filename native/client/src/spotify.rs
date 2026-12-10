@@ -14,6 +14,9 @@ use url::Url;
 
 const REDIRECT: &str = "http://127.0.0.1:43821/callback";
 const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state";
+const SEARCH_RESULT_LIMIT: u32 = 1000;
+const SEARCH_PAGE_SIZE: u32 = 10;
+
 type Result<T> = std::result::Result<T, String>;
 
 pub struct Login {
@@ -238,7 +241,7 @@ fn search_page(response: &Value, query: String, offset: u32) -> Result<SearchPag
     Ok(SearchPage {
         query,
         offset,
-        next_offset: (page["next"].is_string() && !items.is_empty() && next_offset <= 1000)
+        next_offset: (page["next"].is_string() && !items.is_empty() && next_offset < SEARCH_RESULT_LIMIT)
             .then_some(next_offset),
         tracks: items.iter().filter_map(track).collect(),
     })
@@ -294,10 +297,14 @@ impl Session {
     pub fn run(&mut self, action: Action) -> Result<Update> {
         match action {
             Action::Search { query, offset } => {
+                if query.chars().count() > 250 {
+                    return Err("Search queries can have at most 250 characters.".into());
+                }
+                let limit = (SEARCH_RESULT_LIMIT - offset).min(SEARCH_PAGE_SIZE);
                 let response = self.request(
                     Method::GET,
                     "search",
-                    &[("q", &query), ("type", "track"), ("limit", "10"), ("offset", &offset.to_string())],
+                    &[("q", &query), ("type", "track"), ("limit", &limit.to_string()), ("offset", &offset.to_string())],
                     None,
                 )?;
                 Ok(Update::Search(search_page(&response, query, offset)?))
@@ -398,7 +405,7 @@ mod tests {
         let page = search_page(&response, "test".into(), 10).unwrap();
         assert_eq!(page.tracks.len(), 1);
         assert_eq!(page.next_offset, Some(12));
-        assert_eq!(search_page(&response, "test".into(), 1000).unwrap().next_offset, None);
+        assert_eq!(search_page(&response, "test".into(), 998).unwrap().next_offset, None);
         assert!(search_page(&Value::Null, "test".into(), 0).is_err());
     }
 
