@@ -1,0 +1,55 @@
+name: Publish Rustify native preview
+
+on:
+  push:
+    branches: [lite-native]
+    paths: ['.github/workflows/publish-native-preview.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: rustify-native-preview-release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: '48630695049'
+      BUILD_SHA: '3f2e3bf206a81e3b3212ad816c3ed6381e07974e'
+      RELEASE_TAG: 'v0.1.0-native.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and download the tested packages
+        run: |
+          gh run view "$BUILD_RUN" --json headSha,headBranch,conclusion |
+            jq -e --arg sha "$BUILD_SHA" '.headSha == $sha and .headBranch == "lite-native" and .conclusion == "success"'
+          gh run download "$BUILD_RUN" --dir release-assets \
+            --name Rustify-Windows --name Rustify-Linux --name Rustify-Android
+          mkdir packages
+          install -m 0644 release-assets/Rustify-Windows/Rustify.exe packages/Rustify-Windows-x64.exe
+          install -m 0755 release-assets/Rustify-Linux/Rustify.AppImage packages/Rustify-Linux-x86_64.AppImage
+          install -m 0644 release-assets/Rustify-Android/Rustify.apk packages/Rustify-Android-arm64-debug.apk
+          cd packages
+          sha256sum Rustify-* > SHA256SUMS.txt
+      - name: Publish the preview release
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              packages/Rustify-Windows-x64.exe \
+              packages/Rustify-Linux-x86_64.AppImage \
+              packages/Rustify-Android-arm64-debug.apk \
+              packages/SHA256SUMS.txt \
+              --target "$BUILD_SHA" \
+              --title "Rustify Native 0.1.0 Preview" \
+              --notes-file "native/releases/v0.1.0-native.1.md" \
+              --prerelease
+          fi
+          gh release view "$RELEASE_TAG" --json url,isDraft,isPrerelease,assets |
+            jq -e '.isDraft == false and .isPrerelease and ([.assets[].name] | sort) ==
+              ["Rustify-Android-arm64-debug.apk", "Rustify-Linux-x86_64.AppImage", "Rustify-Windows-x64.exe", "SHA256SUMS.txt"]'
