@@ -5,6 +5,10 @@ on:
     branches: [lite-native]
     paths: ['native/client/**', 'native/src/lib.rs', 'native/Cargo.toml', '.github/workflows/native-client.yml']
 
+concurrency:
+  group: native-client-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -125,7 +129,7 @@ jobs:
           if-no-files-found: error
 
   publish-receiver-preview:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/lite-native'
     needs: [desktop, android]
     runs-on: ubuntu-latest
     permissions:
